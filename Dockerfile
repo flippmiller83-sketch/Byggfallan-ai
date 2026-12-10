@@ -7,6 +7,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY *.py ./app/
+# /app/data måste finnas och ägas av appuser, annars kraschar appen vid
+# start när config.py försöker skapa datakatalogen (PermissionError).
+RUN mkdir -p /app/data && chown -R appuser:appuser /app
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD curl -fsS http://127.0.0.1:8000/health || exit 1
 USER 10001

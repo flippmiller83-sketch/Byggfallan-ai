@@ -16,3 +16,6 @@ RETENTION_DAYS = int(os.environ.get("RETENTION_DAYS", "30"))
 MAX_PDF_MB = int(os.environ.get("MAX_PDF_MB", "10"))
 MAX_PDF_PAGES = int(os.environ.get("MAX_PDF_PAGES", "30"))
 DATABASE_URL = os.environ.get("DATABASE_URL", f"sqlite:///{STORAGE_DIR}/jobs.db")
+# Appens publika adress – används när rapport-PDF:en skickas som fil via Messenger
+# (Meta kräver en publik URL, inte en lokal sökväg). Ändra via secret PUBLIC_URL vid domänbyte.
+PUBLIC_URL = os.environ.get("PUBLIC_URL", "https://byggfallan-ai-wc4g0g.fly.dev")

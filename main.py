@@ -10,7 +10,7 @@ from pathlib import Path
 log = logging.getLogger("byggfallan.main")
 
 from fastapi import FastAPI, File, Request, Response, UploadFile
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
 import config, delivery, messenger, retention, store, upload
 from ai_engine import Analysis, Finding, analyze
@@ -65,7 +65,7 @@ def root():
 @app.get("/health")
 def health():
     return {"ok": True, "provider": config.AI_PROVIDER, "payments_enabled": False,
-            "build": "2026-12-10-logfix"}
+            "build": "2026-12-10-delivery"}
 
 
 @app.get("/ladda-upp/{token}")
@@ -374,6 +374,19 @@ def reject(job_id: str):
     return {"ok": True, "job_id": job_id, "status": "avvisad"}
 
 
+@app.get("/rapport/{job_id}")
+def download_report(job_id: str):
+    """Publik nedladdning av rapport-PDF:en (används vid leverans via Messenger)."""
+    job = store.get_job(job_id)
+    if not job or not job.get("report_path"):
+        return Response(content="Rapporten hittades inte.", status_code=404)
+    path = Path(job["report_path"])
+    if not path.is_file():
+        return Response(content="Rapporten hittades inte.", status_code=404)
+    return FileResponse(path, media_type="application/pdf",
+                        filename=f"byggfallan-rapport-{job_id}.pdf")
+
+
 @app.post("/admin/review/{job_id}/approve")
 def approve(job_id: str):
     job = store.get_job(job_id)
@@ -388,6 +401,7 @@ def approve(job_id: str):
         job = store.get_job(job_id)
     delivery.send_text(job["psid"], "Din granskning är klar – här är rapporten.")
     if job.get("report_path"):
-        delivery.send_file(job["psid"], job["report_path"])
+        # Messenger kräver en publik URL för filer – skicka via /rapport, inte lokal sökväg.
+        delivery.send_file(job["psid"], f"{config.PUBLIC_URL.rstrip('/')}/rapport/{job_id}")
     store.update_job(job_id, "skickad")
     return {"ok": True, "job_id": job_id, "status": "skickad"}

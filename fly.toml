@@ -1,23 +1,21 @@
-# Fly.io – exempelkonfiguration (rekommenderat val, se docs-drift.md)
-# Används först när Philip godkänt hostingval och konto. Inga hemligheter här.
-app = "byggfallan-ai"
-primary_region = "fra"
+# fly.toml app configuration file generated for byggfallan-ai-wc4g0g on 2026-12-10T00:21:13Z
+#
+# See https://docs.fly.io/reference/configuration for information about how to use this file.
+#
+
+app = 'byggfallan-ai-wc4g0g'
+primary_region = 'fra'
 
 [build]
-  dockerfile = "Dockerfile"
+  dockerfile = 'Dockerfile'
 
 [http_service]
-  internal_port = 8000
+  internal_port = 8080
   force_https = true
-  auto_stop_machines = false
+  auto_stop_machines = 'off'
   auto_start_machines = true
   min_machines_running = 1
 
 [[vm]]
-  size = "shared-cpu-1x"
-  memory = "1gb"
-
-# OBS: ingen volym-montering i första deployen – volymen byggfallan_data
-# fanns inte på den nya appen (byggfallan-ai-agoita) och maskinen startade inte.
-# Data lagras i /app/data utan volym tills vidare (försvinner vid omstart);
-# lägg till en volym i Fly.io-dashboarden innan riktiga kundjobb körs.
+  size = 'shared-cpu-1x'
+  memory = '1gb'

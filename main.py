@@ -54,6 +54,11 @@ def analysis_from_dict(d: dict | None) -> Analysis | None:
     )
 
 
+@app.get("/")
+def root():
+    return {"ok": True, "service": "BYGGFALLAN AI – prototyp"}
+
+
 @app.get("/health")
 def health():
     return {"ok": True, "provider": config.AI_PROVIDER, "payments_enabled": False}

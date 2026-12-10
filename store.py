@@ -54,3 +54,13 @@ def list_needs_review() -> list[dict]:
         rows = c.execute("SELECT * FROM jobs WHERE status='needs_review'").fetchall()
     return [{"id": r[0], "psid": r[1], "status": r[2], "created_at": r[3],
              "pdf_path": r[4], "report_path": r[5]} for r in rows]
+
+
+def list_all_jobs() -> list[dict]:
+    """Alla jobb, nyast först – även misslyckade och textmeddelanden utan PDF.
+    Adminvyn får aldrig dölja ett jobb som kom in."""
+    init_db()
+    with sqlite3.connect(DB) as c:
+        rows = c.execute("SELECT * FROM jobs ORDER BY created_at DESC LIMIT 100").fetchall()
+    return [{"id": r[0], "psid": r[1], "status": r[2], "created_at": r[3],
+             "pdf_path": r[4], "report_path": r[5]} for r in rows]

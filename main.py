@@ -4,7 +4,10 @@ Flöde per jobb: mottagen -> laddar ner -> extraherar -> analyserar
 Ingen rapport skickas automatiskt i prototypen."""
 import html
 import json
+import logging
 from pathlib import Path
+
+log = logging.getLogger("byggfallan.main")
 
 from fastapi import FastAPI, File, Request, Response, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse
@@ -184,7 +187,10 @@ async def webhook_receive(request: Request):
     # Svara 200 direkt – bearbetning sker efteråt (i prototypen synkront per jobb,
     # i produktion via kö/worker).
     for event in messenger.parse_events(payload):
-        process_event(event)
+        try:
+            process_event(event)
+        except Exception as e:  # noqa: BLE001 – ett trasigt event får aldrig ta ner hela webhooken
+            log.exception("Fel vid bearbetning av Messenger-event: %s", e)
     return JSONResponse({"ok": True})
 
 
@@ -192,6 +198,10 @@ def process_event(event: dict) -> None:
     psid = event["psid"]
     urls = messenger.pdf_attachments(event)
     if event.get("text") and not urls:
+        # Textmeddelande utan PDF: skapa ett synligt jobb så det aldrig
+        # försvinner spårlöst – Philip ser det i adminvyn.
+        job_id = store.create_job(psid)
+        store.update_job(job_id, "vantar_pdf")
         delivery.send_text(psid, "Hej! Skicka din byggoffert som PDF här i Messenger, så granskar jag den.")
         return
     if not urls:
@@ -227,6 +237,12 @@ def review_queue():
     return {"needs_review": store.list_needs_review()}
 
 
+@app.get("/admin/jobs")
+def all_jobs():
+    """Alla jobb inkl. misslyckade – felsökning. Visar aldrig personuppgifter."""
+    return {"jobs": store.list_all_jobs()}
+
+
 @app.post("/admin/retention")
 def retention_run(days: int | None = None, dry_run: bool = False):
     """Kör automatisk radering av data äldre än RETENTION_DAYS. Returnerar bara antal – inga personuppgifter."""
@@ -235,14 +251,15 @@ def retention_run(days: int | None = None, dry_run: bool = False):
 
 @app.get("/admin", response_class=HTMLResponse)
 def admin_view():
-    jobs = store.list_needs_review()
+    jobs = store.list_all_jobs()
     rows = "".join(
         f"<tr><td>{html.escape(j['id'])}</td><td>{html.escape(j['status'])}</td><td>{html.escape(j['created_at'])}</td>"
         f"<td><a href='/admin/job/{html.escape(j['id'])}'>Granska</a></td></tr>" for j in jobs
-    ) or "<tr><td colspan='4'>Inga rapporter väntar på granskning.</td></tr>"
+    ) or "<tr><td colspan='4'>Inga jobb ännu – varken rapporter, textmeddelanden eller misslyckade försök.</td></tr>"
     return f"""<html><head><title>BYGGFÄLLAN – Admin</title></head><body>
     <h1>BYGGFÄLLAN – Granskningskö</h1>
     <p>Alla rapporter måste godkännas manuellt innan leverans. Betalning är avstängd.</p>
+    <p>Visar alla jobb: needs_review (väntar på granskning), vantar_pdf (textmeddelande utan PDF), fel (något gick snett).</p>
     <table border='1'><tr><th>Ärende</th><th>Status</th><th>Skapad</th><th></th></tr>{rows}</table>
     <form method='post' action='/admin/retention'><button type='submit'>Kör radering av data äldre än 30 dagar</button></form>
     </body></html>"""

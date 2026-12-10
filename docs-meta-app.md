@@ -7,7 +7,7 @@ inget av detta är gjort ännu, och inga hemligheter får stå i kod eller chatt
       (page_id `61597167161273`).
 - [ ] Hosting uppe (se docs-drift.md) med publik HTTPS-URL,
       t.ex. `https://byggfallan.se` eller `https://byggfallan-ai.fly.dev`.
-- [ ] `VERIFY_TOKEN` vald (slumpmässig sträng, sparad som secret hos hostingen). **Satt av Philip 2026-12-09: `[VERIFY_TOKEN – sätts som Fly-secret]` – sätt exakt detta som Fly-secret `VERIFY_TOKEN`.**
+- [ ] `VERIFY_TOKEN` vald (slumpmässig sträng, sparad som secret hos hostingen). **Satt av Philip 2026-12-09 – sätt exakt det värdet som Fly-secret `VERIFY_TOKEN`.**
 
 ## 1. Skapa appen
 - [ ] Gå till https://developers.facebook.com/ → "Mina appar" → "Skapa app".

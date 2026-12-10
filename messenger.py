@@ -1,0 +1,53 @@
+"""Messenger: verifiering + parsing. Ingen AI här – bara transport."""
+import hashlib
+import hmac
+import json
+from typing import Any
+
+from . import config
+
+
+def verify_signature(raw_body: bytes, signature_header: str | None) -> bool:
+    """Verifiera X-Hub-Signature-256 med app secret. Utan secret: avvisa i produktion,
+    tillåt bara i mock-läge för lokala tester."""
+    if not config.APP_SECRET:
+        return config.AI_PROVIDER == "mock"
+    if not signature_header or not signature_header.startswith("sha256="):
+        return False
+    expected = hmac.new(
+        config.APP_SECRET.encode(), raw_body, hashlib.sha256
+    ).hexdigest()
+    return hmac.compare_digest(expected, signature_header[7:])
+
+
+def parse_events(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """Plocka ut meddelanden ur Metas webhook-payload."""
+    out = []
+    for entry in payload.get("entry", []):
+        for event in entry.get("messaging", []):
+            if event.get("message", {}).get("is_echo"):
+                continue
+            sender = event.get("sender", {}).get("id")
+            msg = event.get("message", {})
+            if not sender or not msg:
+                continue
+            out.append(
+                {
+                    "psid": sender,
+                    "mid": msg.get("mid"),
+                    "text": msg.get("text"),
+                    "attachments": msg.get("attachments", []),
+                }
+            )
+    return out
+
+
+def pdf_attachments(event: dict[str, Any]) -> list[str]:
+    """Returnera URL:er till PDF-bilagor. Länkarna upphör att gälla – hämta direkt."""
+    urls = []
+    for att in event.get("attachments", []):
+        if att.get("type") == "file":
+            url = att.get("payload", {}).get("url")
+            if url:
+                urls.append(url)
+    return urls

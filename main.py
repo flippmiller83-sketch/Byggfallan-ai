@@ -1,7 +1,7 @@
 """FastAPI-app: Messenger-webhook + jobbflöde + granskningskö.
 Flöde per jobb: mottagen -> laddar ner -> extraherar -> analyserar
--> needs_review (mänsklig granskning) -> godkänd -> skickad.
-Ingen rapport skickas automatiskt i prototypen."""
+-> skickad (automatiskt utskick sedan 2026-12-10, ingen manuell granskning före leverans).
+Adminvyn visar alla jobb i efterhand. Betalning är avstängd i prototypen."""
 import html
 import json
 import logging
@@ -65,7 +65,7 @@ def root():
 @app.get("/health")
 def health():
     return {"ok": True, "provider": config.AI_PROVIDER, "payments_enabled": False,
-            "build": "2026-12-10-delivery"}
+            "build": "2026-12-10-auto"}
 
 
 @app.get("/ladda-upp/{token}")
@@ -145,11 +145,14 @@ async def upload_file(token: str, file: UploadFile = File(...)):
     generate_report(analysis, report_path, job_id=job_id)
     store.update_job(job_id, "needs_review", report_path=str(report_path),
                      analysis_json=json.dumps(analysis.to_dict(), ensure_ascii=False))
+    # Automatiskt utskick (beslut 2026-12-10): rapporten skickas direkt till kunden.
+    delivery.send_text(job["psid"], "Din granskning är klar – här är rapporten.")
+    delivery.send_file(job["psid"], f"{config.PUBLIC_URL.rstrip('/')}/rapport/{job_id}")
+    store.update_job(job_id, "skickad")
     return HTMLResponse(
         f"<html><body><h1>Tack – offerten är mottagen</h1>"
         f"<p>Ärende {html.escape(job_id)}. {extracted['page_count']} sidor, "
-        f"{extracted['char_count']} tecken lästa. Granskningen väntar nu på "
-        f"mänskligt godkännande – du får rapporten så snart den är granskad. "
+        f"{extracted['char_count']} tecken lästa. Rapporten har skickats till dig i Messenger. "
         f"Filen raderas automatiskt efter {config.RETENTION_DAYS} dagar.</p>"
         f"</body></html>")
 
@@ -223,8 +226,11 @@ def process_event(event: dict) -> None:
         generate_report(analysis, report_path, job_id=job_id)
         store.update_job(job_id, "needs_review", report_path=str(report_path),
                          analysis_json=json.dumps(analysis.to_dict(), ensure_ascii=False))
-        # I prototypen: rapporten skickas först efter mänsklig granskning.
-        delivery.send_text(psid, f"Granskningen är klar och väntar på godkännande (ärende {job_id}). Du får rapporten så snart den är granskad.")
+        # Automatiskt utskick (beslut 2026-12-10): rapporten skickas direkt till kunden,
+        # ingen manuell granskning före leverans. Philip får en dagsrapport om antal skickade.
+        delivery.send_text(psid, "Din granskning är klar – här är rapporten.")
+        delivery.send_file(psid, f"{config.PUBLIC_URL.rstrip('/')}/rapport/{job_id}")
+        store.update_job(job_id, "skickad")
     except PdfError as e:
         log.exception("PDF-fel i ärende %s: %s", job_id, e)
         store.update_job(job_id, "fel")

@@ -8,7 +8,7 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-from .ai_engine import Analysis
+from ai_engine import Analysis
 
 DARK = colors.HexColor("#1A1D23")
 GOLD = colors.HexColor("#C9A86A")

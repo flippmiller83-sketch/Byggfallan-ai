@@ -17,7 +17,7 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import config, store
+import config, store
 
 log = logging.getLogger("byggfallan.retention")
 

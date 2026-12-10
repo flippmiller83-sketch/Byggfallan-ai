@@ -6,7 +6,7 @@ from pathlib import Path
 import pymupdf  # PyMuPDF (fitz är deprecated)
 import httpx
 
-from . import config
+import config
 
 MAX_BYTES = config.MAX_PDF_MB * 1024 * 1024
 

@@ -12,11 +12,11 @@ log = logging.getLogger("byggfallan.main")
 from fastapi import FastAPI, File, Request, Response, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse
 
-from . import config, delivery, messenger, retention, store, upload
-from .ai_engine import Analysis, Finding, analyze
-from .compare import compare
-from .pdf_intake import PdfError, download_pdf, extract_text
-from .report import generate_report
+import config, delivery, messenger, retention, store, upload
+from ai_engine import Analysis, Finding, analyze
+from compare import compare
+from pdf_intake import PdfError, download_pdf, extract_text
+from report import generate_report
 
 app = FastAPI(title="BYGGFÄLLAN AI – prototyp")
 
@@ -64,7 +64,8 @@ def root():
 
 @app.get("/health")
 def health():
-    return {"ok": True, "provider": config.AI_PROVIDER, "payments_enabled": False}
+    return {"ok": True, "provider": config.AI_PROVIDER, "payments_enabled": False,
+            "build": "2026-12-10-logfix"}
 
 
 @app.get("/ladda-upp/{token}")

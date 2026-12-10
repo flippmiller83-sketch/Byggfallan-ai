@@ -5,7 +5,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-from . import config
+import config
 
 DB = Path(config.DATABASE_URL.replace("sqlite:///", ""))
 

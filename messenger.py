@@ -4,7 +4,7 @@ import hmac
 import json
 from typing import Any
 
-from . import config
+import config
 
 
 def verify_signature(raw_body: bytes, signature_header: str | None) -> bool:

@@ -4,7 +4,7 @@ import logging
 
 import httpx
 
-from . import config
+import config
 
 log = logging.getLogger("byggfallan.delivery")
 

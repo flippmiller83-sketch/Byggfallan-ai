@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from .ai_engine import Analysis
+from ai_engine import Analysis
 
 
 @dataclass

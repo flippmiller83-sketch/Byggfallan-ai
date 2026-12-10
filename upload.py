@@ -8,7 +8,7 @@ import hashlib
 import hmac
 import time
 
-from . import config
+import config
 
 SECRET = config.APP_SECRET or "byt-ut-i-produktion"
 

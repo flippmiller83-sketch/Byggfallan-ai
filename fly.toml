@@ -17,6 +17,7 @@ primary_region = "fra"
   size = "shared-cpu-1x"
   memory = "1gb"
 
-[mounts]
-  source = "byggfallan_data"
-  destination = "/app/data"
+# OBS: ingen volym-montering i första deployen – volymen byggfallan_data
+# fanns inte på den nya appen (byggfallan-ai-agoita) och maskinen startade inte.
+# Data lagras i /app/data utan volym tills vidare (försvinner vid omstart);
+# lägg till en volym i Fly.io-dashboarden innan riktiga kundjobb körs.

@@ -225,9 +225,11 @@ def process_event(event: dict) -> None:
         # I prototypen: rapporten skickas först efter mänsklig granskning.
         delivery.send_text(psid, f"Granskningen är klar och väntar på godkännande (ärende {job_id}). Du får rapporten så snart den är granskad.")
     except PdfError as e:
+        log.exception("PDF-fel i ärende %s: %s", job_id, e)
         store.update_job(job_id, "fel")
         delivery.send_text(psid, f"Jag kunde inte läsa PDF:en: {e}")
     except Exception as e:  # noqa: BLE001 – logga, skicka aldrig påhittat svar
+        log.exception("Analysfel i ärende %s: %s", job_id, e)
         store.update_job(job_id, "fel")
         delivery.send_text(psid, "Något gick fel i granskningen. Jag har inte skickat någon rapport – en människa tittar på ärendet.")
 

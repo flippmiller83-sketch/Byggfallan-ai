@@ -1,17 +1,31 @@
+# BYGGFÄLLAN AI – prototyp
 FROM python:3.12-slim
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PORT=8000
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PORT=8000
+
 WORKDIR /app
+
+# Systemberoenden: curl för healthcheck.
 RUN apt-get update && apt-get install -y --no-install-recommends curl \
-    && rm -rf /var/lib/apt/lists/* \
-    && useradd -m -u 10001 appuser
+    && rm -rf /var/lib/apt/lists/*
+
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY *.py ./app/
-# /app/data måste finnas och ägas av appuser, annars kraschar appen vid
-# start när config.py försöker skapa datakatalogen (PermissionError).
-RUN mkdir -p /app/data && chown -R appuser:appuser /app
-HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-    CMD curl -fsS http://127.0.0.1:8000/health || exit 1
-USER 10001
+
+COPY app/ ./app/
+COPY tests/ ./tests/
+
+# Kör som icke-root. Data lagras i /app/data (montera en volym i produktion,
+# annars försvinner jobbdata vid omstart – se docs-drift.md).
+RUN useradd --create-home --uid 10001 appuser \
+    && mkdir -p /app/data && chown -R appuser:appuser /app
+USER appuser
+
 EXPOSE 8000
-CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD curl -fsS http://127.0.0.1:${PORT}/health || exit 1
+
+CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT}"]

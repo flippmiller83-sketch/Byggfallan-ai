@@ -65,7 +65,7 @@ def root():
 @app.get("/health")
 def health():
     return {"ok": True, "provider": config.AI_PROVIDER, "payments_enabled": False,
-            "build": "2026-12-10-auto"}
+            "build": "2026-12-10-upload"}
 
 
 @app.get("/ladda-upp/{token}")
@@ -147,7 +147,7 @@ async def upload_file(token: str, file: UploadFile = File(...)):
                      analysis_json=json.dumps(analysis.to_dict(), ensure_ascii=False))
     # Automatiskt utskick (beslut 2026-12-10): rapporten skickas direkt till kunden.
     delivery.send_text(job["psid"], "Din granskning är klar – här är rapporten.")
-    delivery.send_file(job["psid"], f"{config.PUBLIC_URL.rstrip('/')}/rapport/{job_id}")
+    delivery.send_file(job["psid"], str(report_path))
     store.update_job(job_id, "skickad")
     return HTMLResponse(
         f"<html><body><h1>Tack – offerten är mottagen</h1>"
@@ -229,7 +229,7 @@ def process_event(event: dict) -> None:
         # Automatiskt utskick (beslut 2026-12-10): rapporten skickas direkt till kunden,
         # ingen manuell granskning före leverans. Philip får en dagsrapport om antal skickade.
         delivery.send_text(psid, "Din granskning är klar – här är rapporten.")
-        delivery.send_file(psid, f"{config.PUBLIC_URL.rstrip('/')}/rapport/{job_id}")
+        delivery.send_file(psid, str(report_path))
         store.update_job(job_id, "skickad")
     except PdfError as e:
         log.exception("PDF-fel i ärende %s: %s", job_id, e)
@@ -407,7 +407,7 @@ def approve(job_id: str):
         job = store.get_job(job_id)
     delivery.send_text(job["psid"], "Din granskning är klar – här är rapporten.")
     if job.get("report_path"):
-        # Messenger kräver en publik URL för filer – skicka via /rapport, inte lokal sökväg.
-        delivery.send_file(job["psid"], f"{config.PUBLIC_URL.rstrip('/')}/rapport/{job_id}")
+        # Filen laddas upp till Meta och skickas som bilaga (se delivery.send_file).
+        delivery.send_file(job["psid"], job["report_path"])
     store.update_job(job_id, "skickad")
     return {"ok": True, "job_id": job_id, "status": "skickad"}

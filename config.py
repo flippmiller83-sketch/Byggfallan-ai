@@ -2,7 +2,7 @@
 import os
 from pathlib import Path
 
-BASE_DIR = Path(__file__).resolve().parent.parent
+BASE_DIR = Path(__file__).resolve().parent  # flat layout: config.py ligger i /app
 STORAGE_DIR = Path(os.environ.get("STORAGE_DIR", str(BASE_DIR / "data")))
 STORAGE_DIR.mkdir(parents=True, exist_ok=True)
 

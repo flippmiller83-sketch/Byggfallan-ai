@@ -1,6 +1,8 @@
 """FastAPI-app: Messenger-webhook + jobbflöde + granskningskö.
 Flöde per jobb: mottagen -> laddar ner -> extraherar -> analyserar
 -> skickad (automatiskt utskick sedan 2026-12-10, ingen manuell granskning före leverans).
+När Stripe-nycklar finns (PAYMENTS_ENABLED): PDF -> betalningslänk 50 kr (Swish)
+-> betald (webhook) -> analys -> skickad. Utan nycklar är tjänsten gratis som idag.
 Adminvyn visar alla jobb i efterhand. Betalning är avstängd i prototypen."""
 import html
 import json
@@ -12,7 +14,7 @@ log = logging.getLogger("byggfallan.main")
 from fastapi import FastAPI, File, Request, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
-import config, delivery, messenger, retention, store, upload
+import chat, config, delivery, messenger, retention, store, stripe_pay, upload
 from ai_engine import Analysis, Finding, analyze
 from compare import compare
 from pdf_intake import PdfError, download_pdf, extract_text
@@ -64,8 +66,8 @@ def root():
 
 @app.get("/health")
 def health():
-    return {"ok": True, "provider": config.AI_PROVIDER, "payments_enabled": False,
-            "build": "2026-12-10-upload"}
+    return {"ok": True, "provider": config.AI_PROVIDER, "payments_enabled": config.PAYMENTS_ENABLED,
+            "build": "2026-12-11-chat"}
 
 
 @app.get("/ladda-upp/{token}")
@@ -198,29 +200,22 @@ async def webhook_receive(request: Request):
     return JSONResponse({"ok": True})
 
 
-def process_event(event: dict) -> None:
-    psid = event["psid"]
-    urls = messenger.pdf_attachments(event)
-    if event.get("text") and not urls:
-        # Textmeddelande utan PDF: skapa ett synligt jobb så det aldrig
-        # försvinner spårlöst – Philip ser det i adminvyn.
-        job_id = store.create_job(psid)
-        store.update_job(job_id, "vantar_pdf")
-        delivery.send_text(psid, "Hej! Skicka din byggoffert som PDF här i Messenger, så granskar jag den.")
-        return
-    if not urls:
-        return
-    job_id = store.create_job(psid)
-    delivery.send_text(psid, f"Tack, jag har fått din PDF (ärende {job_id}). Granskar nu – tar vanligtvis 1–3 minuter.")
+def analyze_and_send(job_id: str) -> bool:
+    """Analysera jobbets PDF, generera rapport och skicka den i Messenger.
+    Används både från gratisflödet (process_event) och efter bekräftad
+    Stripe-betalning (webhooken). Returnerar True vid lyckat utskick."""
+    job = store.get_job(job_id)
+    if not job or not job.get("pdf_path"):
+        log.error("analyze_and_send: jobb %s saknas eller saknar PDF", job_id)
+        return False
+    psid = job["psid"]
+    pdf_path = Path(job["pdf_path"])
     try:
-        pdf_path = config.STORAGE_DIR / f"{job_id}.pdf"
-        download_pdf(urls[0], pdf_path)
-        store.update_job(job_id, "extraherar", pdf_path=str(pdf_path))
         extracted = extract_text(pdf_path)
         if extracted["needs_ocr"]:
             delivery.send_text(psid, "PDF:en verkar vara inskannad (ingen text). Skicka gärna en text-PDF, så blir granskningen säkrare.")
             store.update_job(job_id, "needs_review")
-            return
+            return False
         analysis = analyze(extracted["text"], provider=config.AI_PROVIDER, api_key=config.AI_API_KEY)
         report_path = config.STORAGE_DIR / f"{job_id}-rapport.pdf"
         generate_report(analysis, report_path, job_id=job_id)
@@ -231,6 +226,68 @@ def process_event(event: dict) -> None:
         delivery.send_text(psid, "Din granskning är klar – här är rapporten.")
         delivery.send_file(psid, str(report_path))
         store.update_job(job_id, "skickad")
+        return True
+    except PdfError as e:
+        log.exception("PDF-fel i ärende %s: %s", job_id, e)
+        store.update_job(job_id, "fel")
+        delivery.send_text(psid, f"Jag kunde inte läsa PDF:en: {e}")
+        return False
+    except Exception as e:  # noqa: BLE001 – logga, skicka aldrig påhittat svar
+        log.exception("Analysfel i ärende %s: %s", job_id, e)
+        store.update_job(job_id, "fel")
+        delivery.send_text(psid, "Något gick fel i granskningen. Jag har inte skickat någon rapport – en människa tittar på ärendet.")
+        return False
+
+
+def process_event(event: dict) -> None:
+    psid = event["psid"]
+    if event.get("postback"):
+        # T.ex. "Kom igång"-knappen: hälsa välkommen och förklara tjänsten.
+        delivery.send_text(psid, chat.WELCOME)
+        return
+    urls = messenger.pdf_attachments(event)
+    if event.get("text") and not urls:
+        # Textmeddelande utan PDF: skapa ett synligt jobb så det aldrig
+        # försvinner spårlöst – Philip ser det i adminvyn. AI:n svarar på
+        # frågor om tjänsten (chat.answer faller tillbaka på ett fast svar).
+        job_id = store.create_job(psid)
+        store.update_job(job_id, "vantar_pdf")
+        delivery.send_text(psid, chat.answer(event["text"]))
+        return
+    if not urls:
+        if event.get("attachments"):
+            # Bilaga som inte är en PDF (t.ex. foto av offerten): be om PDF
+            # i stället för att vara tyst.
+            delivery.send_text(psid, chat.NOT_PDF)
+        return
+    job_id = store.create_job(psid)
+    if config.PAYMENTS_ENABLED:
+        delivery.send_text(psid, f"Tack, jag har fått din PDF (ärende {job_id}).")
+    else:
+        delivery.send_text(psid, f"Tack, jag har fått din PDF (ärende {job_id}). Granskar nu – tar vanligtvis 1–3 minuter.")
+    try:
+        pdf_path = config.STORAGE_DIR / f"{job_id}.pdf"
+        download_pdf(urls[0], pdf_path)
+        store.update_job(job_id, "extraherar", pdf_path=str(pdf_path))
+        extracted = extract_text(pdf_path)
+        if extracted["needs_ocr"]:
+            delivery.send_text(psid, "PDF:en verkar vara inskannad (ingen text). Skicka gärna en text-PDF, så blir granskningen säkrare.")
+            store.update_job(job_id, "needs_review")
+            return
+        if config.PAYMENTS_ENABLED:
+            # Betalflöde: skapa checkout-session och vänta på betalning.
+            # Analysen körs först när Stripe-webhooken bekräftar betalningen.
+            try:
+                session = stripe_pay.create_checkout_session(job_id)
+            except Exception as e:  # noqa: BLE001 – kunden har inte debiterats
+                log.exception("Stripe-fel i ärende %s: %s", job_id, e)
+                store.update_job(job_id, "fel")
+                delivery.send_text(psid, "Något gick fel när betalningslänken skulle skapas. Försök igen om en stund – du har inte debiterats.")
+                return
+            store.update_job(job_id, "vantar_betalning", stripe_session_id=session["id"])
+            delivery.send_text(psid, f"Tack! Granskningen kostar {config.PRICE_SEK} kr. Betala med Swish här: {session['url']} – rapporten skickas automatiskt när betalningen är bekräftad.")
+            return
+        analyze_and_send(job_id)
     except PdfError as e:
         log.exception("PDF-fel i ärende %s: %s", job_id, e)
         store.update_job(job_id, "fel")
@@ -239,6 +296,48 @@ def process_event(event: dict) -> None:
         log.exception("Analysfel i ärende %s: %s", job_id, e)
         store.update_job(job_id, "fel")
         delivery.send_text(psid, "Något gick fel i granskningen. Jag har inte skickat någon rapport – en människa tittar på ärendet.")
+
+
+@app.post("/stripe/webhook")
+async def stripe_webhook(request: Request):
+    """Ta emot Stripe-events. Vid checkout.session.completed körs analysen
+    och rapporten skickas. Svarar alltid 200 (även vid fel i analysen),
+    annars spammar Stripe retries."""
+    raw = await request.body()
+    try:
+        event = stripe_pay.verify_webhook(raw, request.headers.get("stripe-signature"))
+    except ValueError as e:
+        log.warning("Stripe-webhook avvisad: %s", e)
+        return Response(content="Ogiltig signatur", status_code=400)
+    if event.get("type") == "checkout.session.completed":
+        session = event.get("data", {}).get("object", {}) or {}
+        job_id = (session.get("metadata") or {}).get("job_id")
+        if not job_id:
+            log.warning("Stripe checkout.session.completed utan job_id i metadata")
+        else:
+            job = store.get_job(job_id)
+            if job and job["status"] != "skickad":
+                try:
+                    analyze_and_send(job_id)
+                except Exception as e:  # noqa: BLE001 – svara 200 ändå
+                    log.exception("Fel vid analys efter betalning, ärende %s: %s", job_id, e)
+    return JSONResponse({"ok": True})
+
+
+@app.get("/betalning/klar", response_class=HTMLResponse)
+def payment_done():
+    return HTMLResponse(
+        "<html><body><h1>Tack – betalningen är mottagen!</h1>"
+        "<p>Granskningen startar nu och rapporten skickas strax till dig i Messenger.</p>"
+        "</body></html>")
+
+
+@app.get("/betalning/avbruten", response_class=HTMLResponse)
+def payment_cancelled():
+    return HTMLResponse(
+        "<html><body><h1>Betalningen avbröts</h1>"
+        "<p>Ingen betalning har dragits. Skicka PDF:en igen i Messenger om du vill försöka igen.</p>"
+        "</body></html>")
 
 
 @app.get("/admin/review")
@@ -265,10 +364,12 @@ def admin_view():
         f"<tr><td>{html.escape(j['id'])}</td><td>{html.escape(j['status'])}</td><td>{html.escape(j['created_at'])}</td>"
         f"<td><a href='/admin/job/{html.escape(j['id'])}'>Granska</a></td></tr>" for j in jobs
     ) or "<tr><td colspan='4'>Inga jobb ännu – varken rapporter, textmeddelanden eller misslyckade försök.</td></tr>"
+    betalning = (f"Betalning är PÅSLAGEN: {config.PRICE_SEK} kr per granskning via Stripe/Swish."
+                 if config.PAYMENTS_ENABLED else "Betalning är avstängd (gratis testläge).")
     return f"""<html><head><title>BYGGFÄLLAN – Admin</title></head><body>
     <h1>BYGGFÄLLAN – Granskningskö</h1>
-    <p>Alla rapporter måste godkännas manuellt innan leverans. Betalning är avstängd.</p>
-    <p>Visar alla jobb: needs_review (väntar på granskning), vantar_pdf (textmeddelande utan PDF), fel (något gick snett).</p>
+    <p>{betalning}</p>
+    <p>Visar alla jobb: needs_review (väntar på granskning), vantar_pdf (textmeddelande utan PDF), vantar_betalning (väntar på Stripe-betalning), fel (något gick snett).</p>
     <table border='1'><tr><th>Ärende</th><th>Status</th><th>Skapad</th><th></th></tr>{rows}</table>
     <form method='post' action='/admin/retention'><button type='submit'>Kör radering av data äldre än 30 dagar</button></form>
     </body></html>"""

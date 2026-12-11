@@ -19,3 +19,10 @@ DATABASE_URL = os.environ.get("DATABASE_URL", f"sqlite:///{STORAGE_DIR}/jobs.db"
 # Appens publika adress – används när rapport-PDF:en skickas som fil via Messenger
 # (Meta kräver en publik URL, inte en lokal sökväg). Ändra via secret PUBLIC_URL vid domänbyte.
 PUBLIC_URL = os.environ.get("PUBLIC_URL", "https://byggfallan-ai-wc4g0g.fly.dev")
+# Betalning via Stripe (Checkout + Swish). Avstängd som standard – tjänsten är gratis
+# tills STRIPE_SECRET_KEY sätts som secret. Philip har ingen F-skatt ännu, så
+# inga riktiga betalningar kan tas förrän Stripe-kontot är klart.
+STRIPE_SECRET_KEY = os.environ.get("STRIPE_SECRET_KEY", "")
+STRIPE_WEBHOOK_SECRET = os.environ.get("STRIPE_WEBHOOK_SECRET", "")
+PRICE_SEK = int(os.environ.get("PRICE_SEK", "50"))
+PAYMENTS_ENABLED = bool(STRIPE_SECRET_KEY)

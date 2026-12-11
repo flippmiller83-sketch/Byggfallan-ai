@@ -15,7 +15,13 @@ def init_db() -> None:
     with sqlite3.connect(DB) as c:
         c.execute("""CREATE TABLE IF NOT EXISTS jobs (
             id TEXT PRIMARY KEY, psid TEXT, status TEXT, created_at TEXT,
-            pdf_path TEXT, report_path TEXT, analysis_json TEXT)""")
+            pdf_path TEXT, report_path TEXT, analysis_json TEXT,
+            stripe_session_id TEXT)""")
+        # Migrering för databaser skapade före Stripe-stödet (2026-12-10).
+        try:
+            c.execute("ALTER TABLE jobs ADD COLUMN stripe_session_id TEXT")
+        except sqlite3.OperationalError:
+            pass  # Kolumnen finns redan.
         c.commit()
 
 
@@ -23,9 +29,9 @@ def create_job(psid: str) -> str:
     init_db()
     job_id = uuid.uuid4().hex[:12]
     with sqlite3.connect(DB) as c:
-        c.execute("INSERT INTO jobs VALUES (?,?,?,?,?,?,?)",
+        c.execute("INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?)",
                   (job_id, psid, "mottagen", datetime.utcnow().isoformat(),
-                   "", "", ""))
+                   "", "", "", ""))
     return job_id
 
 
@@ -45,7 +51,8 @@ def get_job(job_id: str) -> dict | None:
         return None
     return {"id": row[0], "psid": row[1], "status": row[2], "created_at": row[3],
             "pdf_path": row[4], "report_path": row[5],
-            "analysis": json.loads(row[6]) if row[6] else None}
+            "analysis": json.loads(row[6]) if row[6] else None,
+            "stripe_session_id": row[7] if len(row) > 7 else ""}
 
 
 def list_needs_review() -> list[dict]:

@@ -28,8 +28,24 @@ def parse_events(payload: dict[str, Any]) -> list[dict[str, Any]]:
             if event.get("message", {}).get("is_echo"):
                 continue
             sender = event.get("sender", {}).get("id")
+            if not sender:
+                continue
+            postback = event.get("postback")
+            if postback:
+                # T.ex. "Kom igång"-knappen (payload GET_STARTED) – inget
+                # message-objekt, hanteras som eget event.
+                out.append(
+                    {
+                        "psid": sender,
+                        "mid": None,
+                        "text": None,
+                        "attachments": [],
+                        "postback": postback.get("payload", ""),
+                    }
+                )
+                continue
             msg = event.get("message", {})
-            if not sender or not msg:
+            if not msg:
                 continue
             out.append(
                 {

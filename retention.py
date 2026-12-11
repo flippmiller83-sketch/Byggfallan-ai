@@ -33,12 +33,12 @@ def run_retention(days: int | None = None, dry_run: bool = False) -> dict:
     store.init_db()
     db = Path(config.DATABASE_URL.replace("sqlite:///", ""))
     result = {"grans_dagar": days, "jobb_raderade": 0, "pdf_raderade": 0,
-              "rapporter_raderade": 0, "torrkorning": dry_run}
+              "rapporter_raderade": 0, "bilder_raderade": 0, "torrkorning": dry_run}
 
     with sqlite3.connect(db) as c:
         rows = c.execute(
-            "SELECT id, pdf_path, report_path, created_at FROM jobs").fetchall()
-        for job_id, pdf_path, report_path, created_at in rows:
+            "SELECT id, pdf_path, report_path, created_at, image_paths FROM jobs").fetchall()
+        for job_id, pdf_path, report_path, created_at, image_paths in rows:
             try:
                 created = datetime.fromisoformat(created_at)
             except (TypeError, ValueError):
@@ -60,25 +60,44 @@ def run_retention(days: int | None = None, dry_run: bool = False) -> dict:
                         result[key] += 1
                 except Exception:
                     log.warning("Kunde inte radera fil för jobb %s", job_id)
+            # Radera offertfoton (samma 30-dagarsregel som PDF:erna).
+            if image_paths:
+                try:
+                    img_list = json.loads(image_paths)
+                except (TypeError, ValueError):
+                    img_list = []
+                for img_str in img_list:
+                    p = Path(img_str)
+                    try:
+                        if p.is_file() and config.STORAGE_DIR in p.resolve().parents:
+                            if not dry_run:
+                                p.unlink()
+                            result["bilder_raderade"] += 1
+                    except Exception:
+                        log.warning("Kunde inte radera bild för jobb %s", job_id)
             if not dry_run:
                 c.execute(
-                    "UPDATE jobs SET pdf_path='', report_path='', "
+                    "UPDATE jobs SET pdf_path='', report_path='', image_paths='', "
                     "analysis_json='', status='raderad' WHERE id=?", (job_id,))
             result["jobb_raderade"] += 1
         c.commit()
 
     # Föräldralösa filer i STORAGE_DIR (inget jobb i databasen).
-    for p in config.STORAGE_DIR.glob("*.pdf"):
-        try:
-            mtime = datetime.fromtimestamp(p.stat().st_mtime, tz=timezone.utc)
-        except OSError:
-            continue
-        if mtime < cutoff:
-            if not dry_run:
-                p.unlink()
-            result["rapporter_raderade" if p.name.endswith("-rapport.pdf")
-                   else "pdf_raderade"] += 1
-            log.info("Raderade föräldralös fil: %s", p.name)
+    for pattern in ("*.pdf", "*.jpg", "*.png"):
+        for p in config.STORAGE_DIR.glob(pattern):
+            try:
+                mtime = datetime.fromtimestamp(p.stat().st_mtime, tz=timezone.utc)
+            except OSError:
+                continue
+            if mtime < cutoff:
+                if not dry_run:
+                    p.unlink()
+                if p.suffix == ".pdf":
+                    result["rapporter_raderade" if p.name.endswith("-rapport.pdf")
+                           else "pdf_raderade"] += 1
+                else:
+                    result["bilder_raderade"] += 1
+                log.info("Raderade föräldralös fil: %s", p.name)
 
     log.info("Retention klar: %s", json.dumps(result, ensure_ascii=False))
     return result

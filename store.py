@@ -16,10 +16,15 @@ def init_db() -> None:
         c.execute("""CREATE TABLE IF NOT EXISTS jobs (
             id TEXT PRIMARY KEY, psid TEXT, status TEXT, created_at TEXT,
             pdf_path TEXT, report_path TEXT, analysis_json TEXT,
-            stripe_session_id TEXT)""")
+            stripe_session_id TEXT, image_paths TEXT)""")
         # Migrering för databaser skapade före Stripe-stödet (2026-12-10).
         try:
             c.execute("ALTER TABLE jobs ADD COLUMN stripe_session_id TEXT")
+        except sqlite3.OperationalError:
+            pass  # Kolumnen finns redan.
+        # Migrering för databaser skapade före bildstödet (2026-12-11).
+        try:
+            c.execute("ALTER TABLE jobs ADD COLUMN image_paths TEXT")
         except sqlite3.OperationalError:
             pass  # Kolumnen finns redan.
         c.commit()
@@ -29,9 +34,11 @@ def create_job(psid: str) -> str:
     init_db()
     job_id = uuid.uuid4().hex[:12]
     with sqlite3.connect(DB) as c:
-        c.execute("INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?)",
+        c.execute("INSERT INTO jobs (id, psid, status, created_at, pdf_path, "
+                  "report_path, analysis_json, stripe_session_id, image_paths) "
+                  "VALUES (?,?,?,?,?,?,?,?,?)",
                   (job_id, psid, "mottagen", datetime.utcnow().isoformat(),
-                   "", "", "", ""))
+                   "", "", "", "", ""))
     return job_id
 
 
@@ -52,7 +59,8 @@ def get_job(job_id: str) -> dict | None:
     return {"id": row[0], "psid": row[1], "status": row[2], "created_at": row[3],
             "pdf_path": row[4], "report_path": row[5],
             "analysis": json.loads(row[6]) if row[6] else None,
-            "stripe_session_id": row[7] if len(row) > 7 else ""}
+            "stripe_session_id": row[7] if len(row) > 7 else "",
+            "image_paths": row[8] if len(row) > 8 else ""}
 
 
 def list_needs_review() -> list[dict]:
@@ -60,7 +68,8 @@ def list_needs_review() -> list[dict]:
     with sqlite3.connect(DB) as c:
         rows = c.execute("SELECT * FROM jobs WHERE status='needs_review'").fetchall()
     return [{"id": r[0], "psid": r[1], "status": r[2], "created_at": r[3],
-             "pdf_path": r[4], "report_path": r[5]} for r in rows]
+             "pdf_path": r[4], "report_path": r[5],
+             "image_paths": r[8] if len(r) > 8 else ""} for r in rows]
 
 
 def list_all_jobs() -> list[dict]:
@@ -70,4 +79,5 @@ def list_all_jobs() -> list[dict]:
     with sqlite3.connect(DB) as c:
         rows = c.execute("SELECT * FROM jobs ORDER BY created_at DESC LIMIT 100").fetchall()
     return [{"id": r[0], "psid": r[1], "status": r[2], "created_at": r[3],
-             "pdf_path": r[4], "report_path": r[5]} for r in rows]
+             "pdf_path": r[4], "report_path": r[5],
+             "image_paths": r[8] if len(r) > 8 else ""} for r in rows]

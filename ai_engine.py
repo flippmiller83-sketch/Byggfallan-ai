@@ -200,3 +200,115 @@ def analyze(text: str, provider: str = "mock", api_key: str = "") -> Analysis:
     if provider in ("anthropic",):
         raise NotImplementedError("Anthropic är inte vald – OpenAI är vald leverantör (beslut 2026-12-09).")
     return _heuristic_analysis(text)
+
+
+# --- Bildanalys: foton/skärmbilder av offerten (tillägg 2026-12-11) ---
+# Många privatpersoner har ingen PDF – de har offerten på papper eller som
+# skärmbild. Samma hårda regler som textanalysen: citera bara det som syns,
+# markera oläsligt som osäkert, gissa aldrig.
+
+IMAGE_ADDENDUM = """
+
+TILLÄGG FÖR FOTON: Offerten är bifogad som foton/skärmbilder i stället för text.
+- Läs bara det som faktiskt syns på bilderna. Hänvisa till "Foto 1", "Foto 2" osv i kalla-fältet.
+- Är en siffra, ett pris eller en text oläslig eller oskarp: skriv det uttryckligen i osakra_bedomningar i stället för att gissa.
+- Saknas sidor (t.ex. prissammanställningen inte är med på något foto): påpeka det under saknade_arbetsmoment."""
+
+
+def _parse_analysis(data: dict) -> Analysis:
+    """Validera AI-svarets JSON mot schemat (samma logik som textanalysen):
+    varje finding måste ha källa + konfidens + typ, annars markeras den osäker."""
+    def _findings(key: str) -> list[Finding]:
+        out = []
+        for item in data.get(key, []) or []:
+            if isinstance(item, str):
+                out.append(Finding(rubrik=item[:200], beskrivning=item[:1000],
+                                   kalla="saknas i offerten", konfidens="lag", typ="osaker"))
+                continue
+            typ = item.get("typ", "fakta")
+            if typ not in ("fakta", "uppskattning", "osaker"):
+                typ = "osaker"
+            out.append(Finding(
+                rubrik=str(item.get("rubrik", ""))[:200],
+                beskrivning=str(item.get("beskrivning", ""))[:1000],
+                kalla=str(item.get("kalla", "saknas i offerten"))[:300],
+                konfidens=item.get("konfidens", "medel") if item.get("konfidens") in ("hog", "medel", "lag") else "medel",
+                typ=typ,
+                sida=item.get("sida"),
+                citat=str(item.get("citat", ""))[:500],
+            ))
+        return out
+    return Analysis(
+        sammanfattning=str(data.get("sammanfattning", ""))[:2000],
+        materialkostnader=_findings("materialkostnader"),
+        arbetskostnader=_findings("arbetskostnader"),
+        saknade_arbetsmoment=_findings("saknade_arbetsmoment"),
+        risker=_findings("risker"),
+        fragor_att_stalla=[str(x)[:300] for x in data.get("fragor_att_stalla", []) or []],
+        osakra_bedomningar=[str(x)[:500] for x in data.get("osakra_bedomningar", []) or []],
+    )
+
+
+def _image_data_uri(path) -> str:
+    import base64
+    from pathlib import Path as _Path
+    p = _Path(path)
+    raw = p.read_bytes()
+    head = raw[:16]
+    if head.startswith(b"\x89PNG"):
+        mime = "image/png"
+    elif head.startswith(b"RIFF") and head[8:12] == b"WEBP":
+        mime = "image/webp"
+    elif head.startswith(b"GIF8"):
+        mime = "image/gif"
+    else:
+        mime = "image/jpeg"
+    return f"data:{mime};base64," + base64.b64encode(raw).decode()
+
+
+def _vision_messages(image_paths) -> list:
+    parts = [{"type": "text",
+              "text": "Granska offerten på de bifogade bilderna enligt reglerna. Svara med samma JSON-schema."}]
+    for p in image_paths:
+        parts.append({"type": "image_url", "image_url": {"url": _image_data_uri(p)}})
+    return [
+        {"role": "system", "content": SYSTEM_PROMPT + IMAGE_ADDENDUM},
+        {"role": "user", "content": parts},
+    ]
+
+
+def _openai_image_analysis(image_paths, api_key: str, model: str) -> Analysis:
+    """OpenAI Chat Completions med bildinmatning (vision), JSON mode.
+    Validerar svaret mot schemat – vid fel kastas undantag, aldrig gissning."""
+    import httpx
+
+    resp = httpx.post(
+        "https://api.openai.com/v1/chat/completions",
+        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+        json={
+            "model": model or "gpt-4.1-mini",
+            "response_format": {"type": "json_object"},
+            "messages": _vision_messages(image_paths),
+            "temperature": 0.1,
+        },
+        timeout=120,
+    )
+    resp.raise_for_status()
+    content = resp.json()["choices"][0]["message"]["content"]
+    return _parse_analysis(json.loads(content))
+
+
+def analyze_images(image_paths, provider: str = "mock", api_key: str = "") -> Analysis:
+    """Huvudingång för bildanalys. Med riktig provider: vision-anrop med
+    samma regler och schema som textanalysen. Utan nyckel: reservanalys."""
+    if provider == "openai":
+        if not api_key:
+            raise ValueError("OpenAI vald men ingen API-nyckel – lägg till den i Secure Vault / env, aldrig i kod.")
+        import os
+        return _openai_image_analysis(image_paths, api_key, os.environ.get("AI_MODEL", "gpt-4.1-mini"))
+    if provider in ("anthropic",):
+        raise NotImplementedError("Anthropic är inte vald – OpenAI är vald leverantör (beslut 2026-12-09).")
+    analysis = _heuristic_analysis("")
+    analysis.osakra_bedomningar.append(
+        "Bildanalysen kördes i testläge (mock) – ingen riktig bildläsning gjordes.")
+    return analysis

@@ -15,9 +15,9 @@ from fastapi import FastAPI, File, Request, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
 import chat, config, delivery, messenger, retention, store, stripe_pay, upload
-from ai_engine import Analysis, Finding, analyze
+from ai_engine import Analysis, Finding, analyze, analyze_images
 from compare import compare
-from pdf_intake import PdfError, download_pdf, extract_text
+from pdf_intake import PdfError, download_image, download_pdf, extract_text, render_pdf_pages
 from report import generate_report
 
 app = FastAPI(title="BYGGFÄLLAN AI – prototyp")
@@ -67,7 +67,7 @@ def root():
 @app.get("/health")
 def health():
     return {"ok": True, "provider": config.AI_PROVIDER, "payments_enabled": config.PAYMENTS_ENABLED,
-            "build": "2026-12-11-chat"}
+            "build": "2026-12-11-bilder"}
 
 
 @app.get("/ladda-upp/{token}")
@@ -205,18 +205,30 @@ def analyze_and_send(job_id: str) -> bool:
     Används både från gratisflödet (process_event) och efter bekräftad
     Stripe-betalning (webhooken). Returnerar True vid lyckat utskick."""
     job = store.get_job(job_id)
-    if not job or not job.get("pdf_path"):
-        log.error("analyze_and_send: jobb %s saknas eller saknar PDF", job_id)
+    if not job or (not job.get("pdf_path") and not job.get("image_paths")):
+        log.error("analyze_and_send: jobb %s saknas eller saknar underlag", job_id)
         return False
     psid = job["psid"]
-    pdf_path = Path(job["pdf_path"])
     try:
-        extracted = extract_text(pdf_path)
-        if extracted["needs_ocr"]:
-            delivery.send_text(psid, "PDF:en verkar vara inskannad (ingen text). Skicka gärna en text-PDF, så blir granskningen säkrare.")
-            store.update_job(job_id, "needs_review")
-            return False
-        analysis = analyze(extracted["text"], provider=config.AI_PROVIDER, api_key=config.AI_API_KEY)
+        if job.get("pdf_path"):
+            pdf_path = Path(job["pdf_path"])
+            extracted = extract_text(pdf_path)
+            if extracted["needs_ocr"]:
+                # Inskannad PDF utan text: rendera sidorna till bilder och
+                # läs dem med bildanalysen i stället för att ge upp.
+                if config.AI_PROVIDER != "openai":
+                    delivery.send_text(psid, "PDF:en verkar vara inskannad (ingen text). Skicka gärna en text-PDF eller foton av sidorna, så blir granskningen säkrare.")
+                    store.update_job(job_id, "needs_review")
+                    return False
+                img_paths = render_pdf_pages(pdf_path, config.STORAGE_DIR, job_id)
+                store.update_job(job_id, "analyserar",
+                                 image_paths=json.dumps([str(p) for p in img_paths]))
+                analysis = analyze_images(img_paths, provider=config.AI_PROVIDER, api_key=config.AI_API_KEY)
+            else:
+                analysis = analyze(extracted["text"], provider=config.AI_PROVIDER, api_key=config.AI_API_KEY)
+        else:
+            img_paths = [Path(p) for p in json.loads(job["image_paths"])]
+            analysis = analyze_images(img_paths, provider=config.AI_PROVIDER, api_key=config.AI_API_KEY)
         report_path = config.STORAGE_DIR / f"{job_id}-rapport.pdf"
         generate_report(analysis, report_path, job_id=job_id)
         store.update_job(job_id, "needs_review", report_path=str(report_path),
@@ -246,6 +258,45 @@ def process_event(event: dict) -> None:
         delivery.send_text(psid, chat.WELCOME)
         return
     urls = messenger.pdf_attachments(event)
+    img_urls = messenger.image_attachments(event)
+    if not urls and img_urls:
+        # Foton/skärmbilder av offerten – många kunder har ingen PDF.
+        job_id = store.create_job(psid)
+        if config.PAYMENTS_ENABLED:
+            delivery.send_text(psid, f"Tack, jag har fått dina bilder (ärende {job_id}).")
+        else:
+            delivery.send_text(psid, f"Tack, jag har fått dina bilder (ärende {job_id}). Granskar nu – tar vanligtvis 1–3 minuter.")
+        try:
+            img_paths = []
+            for i, url in enumerate(img_urls[:10], start=1):
+                dest = config.STORAGE_DIR / f"{job_id}-foto{i}.jpg"
+                download_image(url, dest)
+                img_paths.append(str(dest))
+            store.update_job(job_id, "analyserar",
+                             image_paths=json.dumps(img_paths))
+            if config.PAYMENTS_ENABLED:
+                # Betalflöde: samma som för PDF – analysen körs först när
+                # Stripe-webhooken bekräftar betalningen.
+                try:
+                    session = stripe_pay.create_checkout_session(job_id)
+                except Exception as e:  # noqa: BLE001 – kunden har inte debiterats
+                    log.exception("Stripe-fel i ärende %s: %s", job_id, e)
+                    store.update_job(job_id, "fel")
+                    delivery.send_text(psid, "Något gick fel när betalningslänken skulle skapas. Försök igen om en stund – du har inte debiterats.")
+                    return
+                store.update_job(job_id, "vantar_betalning", stripe_session_id=session["id"])
+                delivery.send_text(psid, f"Tack! Granskningen kostar {config.PRICE_SEK} kr. Betala med Swish här: {session['url']} – rapporten skickas automatiskt när betalningen är bekräftad.")
+                return
+            analyze_and_send(job_id)
+        except PdfError as e:
+            log.exception("Bildfel i ärende %s: %s", job_id, e)
+            store.update_job(job_id, "fel")
+            delivery.send_text(psid, f"Jag kunde inte läsa bilderna: {e}")
+        except Exception as e:  # noqa: BLE001 – logga, skicka aldrig påhittat svar
+            log.exception("Analysfel i ärende %s: %s", job_id, e)
+            store.update_job(job_id, "fel")
+            delivery.send_text(psid, "Något gick fel i granskningen. Jag har inte skickat någon rapport – en människa tittar på ärendet.")
+        return
     if event.get("text") and not urls:
         # Textmeddelande utan PDF: skapa ett synligt jobb så det aldrig
         # försvinner spårlöst – Philip ser det i adminvyn. AI:n svarar på

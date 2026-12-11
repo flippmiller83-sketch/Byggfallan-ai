@@ -67,3 +67,15 @@ def pdf_attachments(event: dict[str, Any]) -> list[str]:
             if url:
                 urls.append(url)
     return urls
+
+
+def image_attachments(event: dict[str, Any]) -> list[str]:
+    """URL:er till bildbilagor (foton/skärmbilder av offerten).
+    Länkarna upphör att gälla – hämta direkt, som med PDF:er."""
+    urls = []
+    for att in event.get("attachments", []):
+        if att.get("type") == "image":
+            url = att.get("payload", {}).get("url")
+            if url:
+                urls.append(url)
+    return urls

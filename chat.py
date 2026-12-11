@@ -23,20 +23,21 @@ log = logging.getLogger("byggfallan.chat")
 
 WELCOME = (
     "Hej och välkommen till Byggfällan! Vi granskar byggofferter åt privatpersoner. "
-    "Skicka din offert som PDF här i chatten, så går jag igenom pris, omfattning, "
+    "Skicka din offert som PDF eller som tydliga foton av sidorna här i chatten, så går jag igenom pris, omfattning, "
     "material och garantier – och skickar en skriftlig rapport tillbaka hit i Messenger. "
     "Det brukar ta några minuter."
 )
 
 FALLBACK = (
-    "Hej! Skicka din byggoffert som PDF här i Messenger, så granskar jag den och "
+    "Hej! Skicka din byggoffert som PDF eller som foton av sidorna här i Messenger, så granskar jag den och "
     "skickar rapporten tillbaka hit. Undrar du något om hur tjänsten fungerar, "
     "skriv din fråga här så svarar jag så gott jag kan."
 )
 
 NOT_PDF = (
-    "Jag kan bara läsa PDF-filer. Skicka gärna offerten som PDF – fråga byggföretaget "
-    "om offerten som PDF-fil om du bara har den på papper eller som bild."
+    "Den bilagan kunde jag inte läsa. Skicka gärna offerten som PDF eller som "
+    "tydliga foton av sidorna här i chatten – ett foto per sida, rakt uppifrån "
+    "i bra ljus blir bäst."
 )
 
 
@@ -53,7 +54,7 @@ def _price_line() -> str:
 SYSTEM_PROMPT = """Du är kundassistent för Byggfällan i Facebook Messenger. Byggfällan är en oberoende tjänst som granskar byggofferter åt privatpersoner i Sverige.
 
 FAKTA DU FÅR ANVÄNDA (och inget annat):
-- Kunden skickar sin byggoffert som PDF här i Messenger.
+- Kunden skickar sin byggoffert som PDF eller som tydliga foton av offertens sidor här i Messenger.
 - Granskningen går igenom prisbild, omfattning, material, vad som ingår och saknas, garantier och villkor – utifrån det som står i offerten.
 - Kunden får en skriftlig rapport som PDF tillbaka här i Messenger. Det brukar ta några minuter efter att offerten kommit in.
 - {price_line}
@@ -67,7 +68,7 @@ HÅRDA REGLER:
 
 STIL:
 - Svara på svenska, vänligt och kort (högst ca 350 tecken).
-- Avsluta med att uppmana kunden att bifoga sin offert som PDF här i chatten.
+- Avsluta med att uppmana kunden att bifoga sin offert som PDF eller foto här i chatten.
 - Inga listor eller rubriker – vanlig chatttext."""
 
 

@@ -92,6 +92,8 @@ FAKTA DU FÅR ANVÄNDA (och inget annat):
 - Kunden skickar sin byggoffert som PDF eller som tydliga foton av offertens sidor här i Messenger.
 - Granskningen går igenom prisbild, omfattning, material, vad som ingår och saknas, garantier och villkor – utifrån det som står i offerten.
 - Kunden får en skriftlig rapport som PDF tillbaka här i Messenger. Det brukar ta några minuter efter att offerten kommit in.
+- Kunden kan jämföra två offerter: den som redan har en granskad offert och skickar in en till får frågan om de två ska jämföras. Säger kunden ja får den en jämförelserapport som PDF som jämför pris, omfattning, material, garantier och vad som saknas i vardera offerten.
+- Om offerten innehåller en adress eller ort finns i rapporten även tre bygg- och renoveringsfirmor i kundens närhet som kunden kan begära mot-offerter från. Byggfällan är oberoende och rekommenderar ingen specifik firma.
 - {price_line}
 - Byggfällan är oberoende och säljer inga byggtjänster.
 

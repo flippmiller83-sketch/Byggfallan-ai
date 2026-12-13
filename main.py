@@ -68,7 +68,7 @@ def root():
 @app.get("/health")
 def health():
     return {"ok": True, "provider": config.AI_PROVIDER, "payments_enabled": config.PAYMENTS_ENABLED,
-            "build": "2026-12-13-jamforelse"}
+            "build": "2026-12-13-chattinfo"}
 
 
 @app.get("/ladda-upp/{token}")

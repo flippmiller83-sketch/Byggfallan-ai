@@ -24,7 +24,7 @@ import config
 
 log = logging.getLogger("byggfallan.places")
 
-USER_AGENT = "Byggfallan-AI/1.0 (offertgranskning; firmor i närheten)"
+USER_AGENT = "Byggfallan-AI/1.0 (offertgranskning; firmor i narheten)"
 RADIUS_M = 12000
 
 

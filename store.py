@@ -32,6 +32,10 @@ def init_db() -> None:
         c.execute("""CREATE TABLE IF NOT EXISTS pending_compare (
             psid TEXT PRIMARY KEY, new_job_id TEXT, prev_job_id TEXT,
             created_at TEXT)""")
+        # Väntande platsfråga (2026-12-13): kunden har frågat om firmor i
+        # närheten i chatten men ännu inte uppgett ort/postnummer.
+        c.execute("""CREATE TABLE IF NOT EXISTS pending_location (
+            psid TEXT PRIMARY KEY, created_at TEXT)""")
         c.commit()
 
 
@@ -140,3 +144,28 @@ def pop_pending_compare(psid: str) -> dict | None:
     if not row:
         return None
     return {"new_job_id": row[0], "prev_job_id": row[1]}
+
+
+def set_pending_location(psid: str) -> None:
+    """Markera att kunden har fått frågan om ort/postnummer för firmor i
+    närheten (chattfunktionen 2026-12-13) och inte svarat än."""
+    init_db()
+    with sqlite3.connect(DB) as c:
+        c.execute("INSERT OR REPLACE INTO pending_location (psid, created_at) "
+                  "VALUES (?,?)", (psid, datetime.utcnow().isoformat()))
+
+
+def get_pending_location(psid: str) -> bool:
+    """Väntar avsändaren på att uppge en plats för firmor i närheten?"""
+    init_db()
+    with sqlite3.connect(DB) as c:
+        row = c.execute("SELECT psid FROM pending_location WHERE psid=?",
+                        (psid,)).fetchone()
+    return row is not None
+
+
+def clear_pending_location(psid: str) -> None:
+    """Rensa den väntande platsfrågan (besvarad eller inte längre aktuell)."""
+    init_db()
+    with sqlite3.connect(DB) as c:
+        c.execute("DELETE FROM pending_location WHERE psid=?", (psid,))

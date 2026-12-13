@@ -68,7 +68,7 @@ def root():
 @app.get("/health")
 def health():
     return {"ok": True, "provider": config.AI_PROVIDER, "payments_enabled": config.PAYMENTS_ENABLED,
-            "build": "2026-12-13-chattinfo"}
+            "build": "2026-12-13-chattfirmor"}
 
 
 @app.get("/ladda-upp/{token}")
@@ -305,6 +305,38 @@ def handle_compare_answer(psid: str, yes: bool) -> None:
         delivery.send_text(psid, chat.COMPARE_FAILED)
 
 
+def handle_firms_chat(psid: str, text: str) -> bool:
+    """Firmor i närheten direkt i chatten (2026-12-13). Returnerar True om
+    meddelandet hanterades här – då ska AI-chatten INTE också svara på samma
+    meddelande. Uppslagningen sker alltid i kod via places.find_firms;
+    AI:n namnger aldrig firmor själv.
+
+    Flöde: frågar kunden om firmor utan plats -> fråga efter ort/postnummer
+    och spara en väntande platsfråga. Svarar kunden med en plats (postnummer,
+    "bor i X", "nära X" eller bara ortnamnet) -> slå upp och svara med
+    firmorna. En väntande platsfråga som besvaras med något annat än en
+    plats rensas och meddelandet släpps igenom till vanlig chatt."""
+    location = chat.extract_location(text)
+    if store.get_pending_location(psid):
+        if not location and chat.looks_like_location_answer(text):
+            location = " ".join(text.strip().split()).strip(" .!?")
+        store.clear_pending_location(psid)
+        if location:
+            firms = places.find_firms(location)
+            delivery.send_text(psid, chat.format_firms_reply(location, firms))
+            return True
+        return False
+    if chat.asks_for_firms(text):
+        if location:
+            firms = places.find_firms(location)
+            delivery.send_text(psid, chat.format_firms_reply(location, firms))
+        else:
+            store.set_pending_location(psid)
+            delivery.send_text(psid, chat.LOCATION_ASK)
+        return True
+    return False
+
+
 def process_event(event: dict) -> None:
     psid = event["psid"]
     payload = event.get("postback") or event.get("quick_reply") or ""
@@ -365,6 +397,14 @@ def process_event(event: dict) -> None:
         svar = event["text"].strip().lower().rstrip("!.")
         if svar in ("ja", "nej") and store.get_pending_compare(psid):
             handle_compare_answer(psid, svar == "ja")
+            return
+        # Firmor i närheten i chatten (2026-12-13): hanteras deterministiskt
+        # i kod FÖRE AI-svaret, så att AI:n aldrig namnger firmor och kunden
+        # inte får dubbla svar på samma meddelande. Skapa ett synligt jobb
+        # precis som för andra textmeddelanden.
+        if handle_firms_chat(psid, event["text"]):
+            job_id = store.create_job(psid)
+            store.update_job(job_id, "vantar_pdf")
             return
     if event.get("text") and not urls:
         # Textmeddelande utan PDF: skapa ett synligt jobb så det aldrig

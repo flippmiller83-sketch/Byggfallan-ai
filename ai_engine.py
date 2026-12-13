@@ -37,6 +37,10 @@ class Analysis:
     risker: list[Finding] = field(default_factory=list)
     fragor_att_stalla: list[str] = field(default_factory=list)
     osakra_bedomningar: list[str] = field(default_factory=list)
+    # Arbetsplatsens adress/ort/postnummer, ordagrant från offerten.
+    # Tom sträng när platsen inte framgår – gissa aldrig. Används för att
+    # hitta firmor i närheten till rapporten (funktion 2026-12-13).
+    location_text: str = ""
 
     def to_dict(self) -> dict:
         def f(x: Finding) -> dict:
@@ -51,6 +55,7 @@ class Analysis:
             "risker": [f(x) for x in self.risker],
             "fragor_att_stalla": self.fragor_att_stalla,
             "osakra_bedomningar": self.osakra_bedomningar,
+            "location_text": self.location_text,
         }
 
 
@@ -60,9 +65,27 @@ REGLER:
 - Hitta aldrig på byggregler. Om en regel behövs, skriv "kontrollera hos Boverket / Skatteverket / Konsumentverket".
 - Saknas något: skriv "saknas i offerten".
 - Ge varje bedömning konfidens hog/medel/lag. Vid lag konfidens: lägg till i osakra_bedomningar.
+- location_text: arbetsplatsens adress, postnummer och ort, ordagrant som det står i offerten (kundens adress om arbetet ska utföras där). Framgår ingen plats: sätt tom sträng "". Gissa eller komplettera aldrig en plats som inte står i offerten.
 - Skriv på svenska, tydligt och utan fackord utan förklaring.
-Schema: {"sammanfattning": str, "materialkostnader": [{"rubrik": str, "beskrivning": str, "kalla": str, "konfidens": str}], "arbetskostnader": [...], "saknade_arbetsmoment": [...], "risker": [...], "fragor_att_stalla": [str], "osakra_bedomningar": [str]}
+Schema: {"sammanfattning": str, "materialkostnader": [{"rubrik": str, "beskrivning": str, "kalla": str, "konfidens": str}], "arbetskostnader": [...], "saknade_arbetsmoment": [...], "risker": [...], "fragor_att_stalla": [str], "osakra_bedomningar": [str], "location_text": str}
 """
+
+
+def _extract_location(text: str) -> str:
+    """Plocka arbetsplatsens plats ordagrant ur offerttexten (mock/heuristik).
+    Bara två tydliga mönster accepteras – annars tom sträng, aldrig gissning:
+    1) postnummer + ort, t.ex. "753 20 Uppsala".
+    2) en rad märkt Adress/Arbetsplats/Ort med kolon, t.ex. "Arbetsplats: ..."."""
+    m = re.search(r"\b(\d{3}\s\d{2})\s+([A-ZÅÄÖ][A-Za-zÅÄÖåäöé\- ]{1,28})", text)
+    if m:
+        ort = re.split(r"[,;\n]", m.group(2))[0].strip()
+        if ort:
+            return f"{m.group(1)} {ort}"[:120]
+    for line in text.splitlines():
+        m = re.match(r"\s*(arbetsplats|arbetsadress|adress|ort)\s*:\s*(.+)", line, re.I)
+        if m and len(m.group(2).strip()) >= 3:
+            return m.group(2).strip()[:120]
+    return ""
 
 
 def _heuristic_analysis(text: str) -> Analysis:
@@ -128,6 +151,7 @@ def _heuristic_analysis(text: str) -> Analysis:
             "Vad gäller för garanti och ansvar vid fel?",
         ],
         osakra_bedomningar=osakra,
+        location_text=_extract_location(text),
     )
 
 
@@ -186,6 +210,7 @@ def _openai_analysis(text: str, api_key: str, model: str) -> Analysis:
         risker=_findings("risker"),
         fragor_att_stalla=[str(x)[:300] for x in data.get("fragor_att_stalla", []) or []],
         osakra_bedomningar=[str(x)[:500] for x in data.get("osakra_bedomningar", []) or []],
+        location_text=str(data.get("location_text", "") or "")[:200],
     )
 
 
@@ -211,6 +236,7 @@ IMAGE_ADDENDUM = """
 
 TILLÄGG FÖR FOTON: Offerten är bifogad som foton/skärmbilder i stället för text.
 - Läs bara det som faktiskt syns på bilderna. Hänvisa till "Foto 1", "Foto 2" osv i kalla-fältet.
+- location_text: fyll i arbetsplatsens adress/ort/postnummer bara om det syns tydligt på bilderna, annars tom sträng.
 - Är en siffra, ett pris eller en text oläslig eller oskarp: skriv det uttryckligen i osakra_bedomningar i stället för att gissa.
 - Saknas sidor (t.ex. prissammanställningen inte är med på något foto): påpeka det under saknade_arbetsmoment."""
 
@@ -246,6 +272,7 @@ def _parse_analysis(data: dict) -> Analysis:
         risker=_findings("risker"),
         fragor_att_stalla=[str(x)[:300] for x in data.get("fragor_att_stalla", []) or []],
         osakra_bedomningar=[str(x)[:500] for x in data.get("osakra_bedomningar", []) or []],
+        location_text=str(data.get("location_text", "") or "")[:200],
     )
 
 

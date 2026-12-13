@@ -43,6 +43,28 @@ def send_text(psid: str, text: str) -> bool:
     return True
 
 
+def send_quick_replies(psid: str, text: str, replies: list[tuple[str, str]]) -> bool:
+    """Skicka ett textmeddelande med snabbvalsknappar (quick replies).
+    replies = [(knapptext, payload), ...]. Används till jämförelsefrågan
+    (2026-12-13): 'Vill du jämföra ...?' med Ja/Nej."""
+    if not config.PAGE_ACCESS_TOKEN:
+        log.info("[STUB] Snabbval till %s: %s | val: %s", psid, text,
+                 ", ".join(f"{t}={p}" for t, p in replies))
+        return True
+    r = httpx.post(
+        f"{GRAPH}/me/messages",
+        headers=_headers(),
+        json={"recipient": {"id": psid},
+              "message": {"text": text,
+                          "quick_replies": [
+                              {"content_type": "text", "title": t[:20], "payload": p}
+                              for t, p in replies]}},
+        timeout=15,
+    )
+    _check(r, "send_quick_replies")
+    return True
+
+
 def send_file(psid: str, file_path: str) -> bool:
     """Ladda upp en lokal fil till Meta och skicka den som bilaga i Messenger."""
     path = Path(file_path)

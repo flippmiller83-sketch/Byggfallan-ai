@@ -14,11 +14,11 @@ log = logging.getLogger("byggfallan.main")
 from fastapi import FastAPI, File, Request, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
-import chat, config, delivery, messenger, retention, store, stripe_pay, upload
+import chat, config, delivery, messenger, places, retention, store, stripe_pay, upload
 from ai_engine import Analysis, Finding, analyze, analyze_images
 from compare import compare
 from pdf_intake import PdfError, download_image, download_pdf, extract_text, render_pdf_pages
-from report import generate_report
+from report import generate_comparison_report, generate_report
 
 app = FastAPI(title="BYGGFÄLLAN AI – prototyp")
 
@@ -56,6 +56,7 @@ def analysis_from_dict(d: dict | None) -> Analysis | None:
         risker=_f(d.get("risker")),
         fragor_att_stalla=[str(x) for x in d.get("fragor_att_stalla", []) or []],
         osakra_bedomningar=[str(x) for x in d.get("osakra_bedomningar", []) or []],
+        location_text=str(d.get("location_text", "") or ""),
     )
 
 
@@ -67,7 +68,7 @@ def root():
 @app.get("/health")
 def health():
     return {"ok": True, "provider": config.AI_PROVIDER, "payments_enabled": config.PAYMENTS_ENABLED,
-            "build": "2026-12-11-bilder"}
+            "build": "2026-12-13-jamforelse"}
 
 
 @app.get("/ladda-upp/{token}")
@@ -229,8 +230,12 @@ def analyze_and_send(job_id: str) -> bool:
         else:
             img_paths = [Path(p) for p in json.loads(job["image_paths"])]
             analysis = analyze_images(img_paths, provider=config.AI_PROVIDER, api_key=config.AI_API_KEY)
+        # Firmor i närheten (2026-12-13): står en plats i offerten slår vi upp
+        # tre firmor till rapporten. Uppslagningen får aldrig stoppa rapporten
+        # – places.find_firms returnerar tom lista vid varje problem.
+        firms = places.find_firms(analysis.location_text) if analysis.location_text else []
         report_path = config.STORAGE_DIR / f"{job_id}-rapport.pdf"
-        generate_report(analysis, report_path, job_id=job_id)
+        generate_report(analysis, report_path, job_id=job_id, firms=firms)
         store.update_job(job_id, "needs_review", report_path=str(report_path),
                          analysis_json=json.dumps(analysis.to_dict(), ensure_ascii=False))
         # Automatiskt utskick (beslut 2026-12-10): rapporten skickas direkt till kunden,
@@ -238,6 +243,10 @@ def analyze_and_send(job_id: str) -> bool:
         delivery.send_text(psid, "Din granskning är klar – här är rapporten.")
         delivery.send_file(psid, str(report_path))
         store.update_job(job_id, "skickad")
+        if not analysis.location_text:
+            # Ingen plats i offerten -> ingen firmasektion. Berätta kort hur
+            # kunden får med lokala firmor nästa gång.
+            delivery.send_text(psid, chat.LOCATION_HINT)
         return True
     except PdfError as e:
         log.exception("PDF-fel i ärende %s: %s", job_id, e)
@@ -251,8 +260,59 @@ def analyze_and_send(job_id: str) -> bool:
         return False
 
 
+def _maybe_offer_comparison(psid: str, prev_job: dict | None,
+                            new_job_id: str, sent_ok: bool) -> None:
+    """Två-offert-jämförelse (2026-12-13): efter en lyckad granskning av en
+    ny offert från en kund som redan har en färdig granskning – fråga med
+    snabbval om offerterna ska jämföras. Finns inget tidigare jobb kvar
+    (t.ex. efter omstart utan volym) ställs ingen fråga."""
+    if not sent_ok or not prev_job:
+        return
+    store.set_pending_compare(psid, new_job_id, prev_job["id"])
+    delivery.send_quick_replies(
+        psid, chat.COMPARE_QUESTION,
+        [("Ja, jämför", chat.COMPARE_YES), ("Nej tack", chat.COMPARE_NO)])
+
+
+def handle_compare_answer(psid: str, yes: bool) -> None:
+    """Kunden svarade på jämförelsefrågan (snabbval, postback eller text)."""
+    pending = store.pop_pending_compare(psid)
+    if not pending:
+        delivery.send_text(psid, chat.COMPARE_STALE)
+        return
+    if not yes:
+        delivery.send_text(psid, chat.COMPARE_NO_REPLY)
+        return
+    try:
+        job_a = store.get_job(pending["prev_job_id"])
+        job_b = store.get_job(pending["new_job_id"])
+        a = analysis_from_dict(job_a.get("analysis") if job_a else None)
+        b = analysis_from_dict(job_b.get("analysis") if job_b else None)
+        if a is None or b is None:
+            # Jobben kan ha försvunnit vid en omstart (ingen persistent volym).
+            delivery.send_text(psid, chat.COMPARE_GONE)
+            return
+        result = compare(a, b, label_a="din första offert",
+                         label_b="din andra offert")
+        comp_path = config.STORAGE_DIR / f"{pending['new_job_id']}-jamforelse.pdf"
+        generate_comparison_report(result, comp_path,
+                                   job_id_a=pending["prev_job_id"],
+                                   job_id_b=pending["new_job_id"])
+        delivery.send_text(psid, chat.COMPARE_INTRO)
+        delivery.send_file(psid, str(comp_path))
+    except Exception:  # noqa: BLE001 – kunden ska aldrig mötas av tystnad
+        log.exception("Jämförelsefel för avsändare %s", psid)
+        delivery.send_text(psid, chat.COMPARE_FAILED)
+
+
 def process_event(event: dict) -> None:
     psid = event["psid"]
+    payload = event.get("postback") or event.get("quick_reply") or ""
+    if payload in (chat.COMPARE_YES, chat.COMPARE_NO):
+        # Svar på jämförelsefrågan – hanteras före allt annat (även före
+        # "Kom igång"-hälsningen, som också är en postback).
+        handle_compare_answer(psid, payload == chat.COMPARE_YES)
+        return
     if event.get("postback"):
         # T.ex. "Kom igång"-knappen: hälsa välkommen och förklara tjänsten.
         delivery.send_text(psid, chat.WELCOME)
@@ -261,6 +321,7 @@ def process_event(event: dict) -> None:
     img_urls = messenger.image_attachments(event)
     if not urls and img_urls:
         # Foton/skärmbilder av offerten – många kunder har ingen PDF.
+        prev_job = store.latest_completed_job(psid)
         job_id = store.create_job(psid)
         if config.PAYMENTS_ENABLED:
             delivery.send_text(psid, f"Tack, jag har fått dina bilder (ärende {job_id}).")
@@ -287,7 +348,8 @@ def process_event(event: dict) -> None:
                 store.update_job(job_id, "vantar_betalning", stripe_session_id=session["id"])
                 delivery.send_text(psid, f"Tack! Granskningen kostar {config.PRICE_SEK} kr. Betala med Swish här: {session['url']} – rapporten skickas automatiskt när betalningen är bekräftad.")
                 return
-            analyze_and_send(job_id)
+            sent_ok = analyze_and_send(job_id)
+            _maybe_offer_comparison(psid, prev_job, job_id, sent_ok)
         except PdfError as e:
             log.exception("Bildfel i ärende %s: %s", job_id, e)
             store.update_job(job_id, "fel")
@@ -297,6 +359,13 @@ def process_event(event: dict) -> None:
             store.update_job(job_id, "fel")
             delivery.send_text(psid, "Något gick fel i granskningen. Jag har inte skickat någon rapport – en människa tittar på ärendet.")
         return
+    if event.get("text") and not urls and not img_urls:
+        # Svar på jämförelsefrågan kan komma som ren text ("Ja"/"Nej") om
+        # kunden inte tryckte på snabbvalsknapparna.
+        svar = event["text"].strip().lower().rstrip("!.")
+        if svar in ("ja", "nej") and store.get_pending_compare(psid):
+            handle_compare_answer(psid, svar == "ja")
+            return
     if event.get("text") and not urls:
         # Textmeddelande utan PDF: skapa ett synligt jobb så det aldrig
         # försvinner spårlöst – Philip ser det i adminvyn. AI:n svarar på
@@ -311,6 +380,7 @@ def process_event(event: dict) -> None:
             # i stället för att vara tyst.
             delivery.send_text(psid, chat.NOT_PDF)
         return
+    prev_job = store.latest_completed_job(psid)
     job_id = store.create_job(psid)
     if config.PAYMENTS_ENABLED:
         delivery.send_text(psid, f"Tack, jag har fått din PDF (ärende {job_id}).")
@@ -338,7 +408,8 @@ def process_event(event: dict) -> None:
             store.update_job(job_id, "vantar_betalning", stripe_session_id=session["id"])
             delivery.send_text(psid, f"Tack! Granskningen kostar {config.PRICE_SEK} kr. Betala med Swish här: {session['url']} – rapporten skickas automatiskt när betalningen är bekräftad.")
             return
-        analyze_and_send(job_id)
+        sent_ok = analyze_and_send(job_id)
+        _maybe_offer_comparison(psid, prev_job, job_id, sent_ok)
     except PdfError as e:
         log.exception("PDF-fel i ärende %s: %s", job_id, e)
         store.update_job(job_id, "fel")

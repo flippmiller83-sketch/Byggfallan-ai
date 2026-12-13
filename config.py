@@ -26,3 +26,8 @@ STRIPE_SECRET_KEY = os.environ.get("STRIPE_SECRET_KEY", "")
 STRIPE_WEBHOOK_SECRET = os.environ.get("STRIPE_WEBHOOK_SECRET", "")
 PRICE_SEK = int(os.environ.get("PRICE_SEK", "50"))
 PAYMENTS_ENABLED = bool(STRIPE_SECRET_KEY)
+# Firmor i närheten (funktion 2026-12-13): med PLACES_API_KEY används Google
+# Places (betyg kan då visas). Utan nyckel används OpenStreetMap (Overpass +
+# Nominatim) – gratis, men utan betyg. Saknas båda vägarna eller platsen i
+# offerten utelämnas firmasektionen i rapporten helt.
+PLACES_API_KEY = os.environ.get("PLACES_API_KEY", "")

@@ -53,6 +53,9 @@ def parse_events(payload: dict[str, Any]) -> list[dict[str, Any]]:
                     "mid": msg.get("mid"),
                     "text": msg.get("text"),
                     "attachments": msg.get("attachments", []),
+                    # Snabbval (quick reply): kundens knapptryck kommer som ett
+                    # vanligt meddelande med payload, t.ex. COMPARE_YES.
+                    "quick_reply": (msg.get("quick_reply") or {}).get("payload", ""),
                 }
             )
     return out

@@ -40,6 +40,41 @@ NOT_PDF = (
     "i bra ljus blir bäst."
 )
 
+# Två-offert-jämförelse (2026-12-13): kunden har redan en granskad offert och
+# skickar in en till. Frågan ställs med snabbvalsknappar (payloads nedan).
+COMPARE_QUESTION = (
+    "Jag ser att du redan har en granskad offert hos oss. Vill du jämföra den "
+    "här offerten med din förra? Då ställer jag dem sida vid sida – pris, "
+    "omfattning, material och garantier – i en egen jämförelserapport."
+)
+COMPARE_YES = "COMPARE_YES"
+COMPARE_NO = "COMPARE_NO"
+COMPARE_NO_REPLY = (
+    "Okej, då behåller vi de två granskningarna var för sig. Vill du jämföra "
+    "dem senare är det bara att skriva till oss här i chatten."
+)
+COMPARE_INTRO = "Här kommer jämförelsen av dina två offerter."
+COMPARE_GONE = (
+    "Jag kunde tyvärr inte hitta båda offerterna längre, så det blev ingen "
+    "jämförelse den här gången. Skicka gärna in dem igen om du vill jämföra."
+)
+COMPARE_FAILED = (
+    "Något gick fel när jämförelsen skulle göras. Dina två granskningar finns "
+    "kvar var för sig – en människa tittar på ärendet."
+)
+COMPARE_STALE = (
+    "Den jämförelsen är inte aktuell längre. Skicka in en ny offert så frågar "
+    "jag igen om du vill jämföra."
+)
+
+# Firmor i närheten (2026-12-13): skickas efter rapporten när offerten saknade
+# plats, så att kunden vet hur lokala firmor kan komma med nästa gång.
+LOCATION_HINT = (
+    "En sak till: i den här offerten hittade jag ingen arbetsplats eller ort, "
+    "så rapporten innehåller inga lokala firmor. Står din ort i nästa offert "
+    "lägger jag med tre firmor i din närhet som du kan begära mot-offerter från."
+)
+
 
 def _price_line() -> str:
     if config.PAYMENTS_ENABLED:

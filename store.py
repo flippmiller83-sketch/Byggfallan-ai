@@ -27,6 +27,11 @@ def init_db() -> None:
             c.execute("ALTER TABLE jobs ADD COLUMN image_paths TEXT")
         except sqlite3.OperationalError:
             pass  # Kolumnen finns redan.
+        # Väntande jämförelsefråga (2026-12-13): kunden har fått frågan om den
+        # nya offerten ska jämföras med den förra och har inte svarat än.
+        c.execute("""CREATE TABLE IF NOT EXISTS pending_compare (
+            psid TEXT PRIMARY KEY, new_job_id TEXT, prev_job_id TEXT,
+            created_at TEXT)""")
         c.commit()
 
 
@@ -81,3 +86,57 @@ def list_all_jobs() -> list[dict]:
     return [{"id": r[0], "psid": r[1], "status": r[2], "created_at": r[3],
              "pdf_path": r[4], "report_path": r[5],
              "image_paths": r[8] if len(r) > 8 else ""} for r in rows]
+
+
+def latest_completed_job(psid: str, exclude_id: str = "") -> dict | None:
+    """Avsändarens senaste färdiga jobb (rapport skickad, analys finns).
+    Används av två-offert-jämförelsen (2026-12-13): finns inget tidigare
+    jobb kvar (t.ex. efter en omstart utan volym) returneras None och
+    ingen jämförelsefråga ställs."""
+    init_db()
+    with sqlite3.connect(DB) as c:
+        rows = c.execute(
+            "SELECT * FROM jobs WHERE psid=? AND status IN ('skickad','needs_review') "
+            "AND analysis_json IS NOT NULL AND analysis_json != '' "
+            "ORDER BY created_at DESC", (psid,)).fetchall()
+    for r in rows:
+        if r[0] == exclude_id:
+            continue
+        return {"id": r[0], "psid": r[1], "status": r[2], "created_at": r[3],
+                "pdf_path": r[4], "report_path": r[5],
+                "analysis": json.loads(r[6]) if r[6] else None,
+                "stripe_session_id": r[7] if len(r) > 7 else "",
+                "image_paths": r[8] if len(r) > 8 else ""}
+    return None
+
+
+def set_pending_compare(psid: str, new_job_id: str, prev_job_id: str) -> None:
+    init_db()
+    with sqlite3.connect(DB) as c:
+        c.execute("INSERT OR REPLACE INTO pending_compare "
+                  "(psid, new_job_id, prev_job_id, created_at) VALUES (?,?,?,?)",
+                  (psid, new_job_id, prev_job_id, datetime.utcnow().isoformat()))
+
+
+def get_pending_compare(psid: str) -> dict | None:
+    """Titta på den väntande jämförelsefrågan utan att radera den."""
+    init_db()
+    with sqlite3.connect(DB) as c:
+        row = c.execute("SELECT new_job_id, prev_job_id FROM pending_compare "
+                        "WHERE psid=?", (psid,)).fetchone()
+    if not row:
+        return None
+    return {"new_job_id": row[0], "prev_job_id": row[1]}
+
+
+def pop_pending_compare(psid: str) -> dict | None:
+    """Hämta och radera avsändarens väntande jämförelsefråga (engångssvar)."""
+    init_db()
+    with sqlite3.connect(DB) as c:
+        row = c.execute("SELECT new_job_id, prev_job_id FROM pending_compare "
+                        "WHERE psid=?", (psid,)).fetchone()
+        if row:
+            c.execute("DELETE FROM pending_compare WHERE psid=?", (psid,))
+    if not row:
+        return None
+    return {"new_job_id": row[0], "prev_job_id": row[1]}
